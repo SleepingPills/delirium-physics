@@ -1356,6 +1356,7 @@ impl Agent {
     }
 
     fn physics_drive(&mut self, build: &Build, dt: f32) -> Option<crate::ragdoll::Kept> {
+        let _p = crate::prof::on(14);
         let mut held = self.held.take()?;
         self.incoming_pose(dt);
         self.extras.hard_step(&mut self.doll, &self.incoming, dt);
@@ -1387,6 +1388,7 @@ impl Agent {
     }
 
     pub(crate) fn behave(&mut self, build: &Build, world: &Collision, dt: f32, obstacles: &[Obstacle]) {
+        let _p = crate::prof::on(1);
         self.time += dt;
         self.obstacles.clear();
         self.obstacles.extend_from_slice(obstacles);

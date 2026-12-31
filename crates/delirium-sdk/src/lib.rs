@@ -614,6 +614,7 @@ macro_rules! agent_ref {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nm_agent_step(a: *mut NmAgent, w: *const NmWorld, dt: f32) -> i32 {
+    let _p = delirium::prof::on(0);
     let a = agent!(a);
     let Some(w) = (unsafe { w.as_ref() }) else { return fail(NM_E_ARG, "null world") };
     if !(dt > 0.0 && dt <= 0.25) {
@@ -1503,4 +1504,20 @@ pub fn agent_core(a: &NmAgent) -> &Agent {
 pub fn helper_observe(a: &NmAgent, w: &NmWorld) -> [f32; helper::OBS] {
     let st = a.helper.as_ref().map_or_else(helper::State::default, |h| h.1);
     helper::observe(&a.agent, &w.col, &st)
+}
+
+/// 16 self times in cycles, 16 counts, allocations, their bytes and cycles; then all start from zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_profile(out: *mut u64) {
+    unsafe {
+        use delirium::prof::*;
+        for i in 0..N { *out.add(i) = T[i]; *out.add(N + i) = C[i]; }
+        for i in 0..3 { *out.add(2 * N + i) = A[i]; }
+        (T, C, A) = ([0; N], [0; N], [0; 3]);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nm_stamp() -> u64 {
+    unsafe { std::arch::x86_64::_rdtsc() }
 }

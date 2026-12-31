@@ -362,6 +362,7 @@ pub struct Artic {
 
 impl Artic {
     pub fn new(links: &[Link], joints: &[Option<Joint>], order: &[usize]) -> Artic {
+        let _p = crate::prof::on(6);
         let n = links.len();
         let link: Vec<Sym> = links.iter().map(link_sym).collect();
         let mut art = link.clone();

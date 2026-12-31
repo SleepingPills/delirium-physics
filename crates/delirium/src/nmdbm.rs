@@ -1368,6 +1368,7 @@ impl Dbm {
     }
 
     pub fn tick(&mut self, b: &Body, world: &Collision, c: Config, dt: f32) -> Option<Snap> {
+        let _p = crate::prof::on(2);
         let k = knobs();
         self.p.dt = dt;
         self.p.step_clamp = step_clamp(b, c) * k.clamp;

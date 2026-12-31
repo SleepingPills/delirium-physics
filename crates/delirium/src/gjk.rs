@@ -255,6 +255,7 @@ fn world(m: &Mat3, p: Vec3, l: Vec3) -> Vec3 {
 }
 
 pub fn closest(a: &Shape, ra: Mat3, pa: Vec3, b: &Shape, rb: Mat3, pb: Vec3, axis: Vec3, reach: f32, pen: Option<Pen>) -> Option<Closest> {
+        let _p = crate::prof::on(5);
     let (mut v, mut s, mut d2) = (axis, Simplex::default(), f32::MAX);
     let (mut check, mut degen) = (false, false);
     for it in 0.. {

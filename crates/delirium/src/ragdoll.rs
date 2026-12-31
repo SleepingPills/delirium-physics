@@ -615,6 +615,7 @@ enum RowKind {
 
 impl Row {
     fn new(artic: &Artic, j: Vec<f64>, target: f64, kind: RowKind) -> Row {
+        let _p = crate::prof::on(7);
         let mj = artic.solve_row(&j);
         Row::with(j, mj, target, kind)
     }
@@ -646,6 +647,7 @@ struct Block {
 
 impl Block {
     fn new(artic: &Artic, j: [Vec<f64>; 3], target: DVec3, mu: f64, held: Option<(usize, usize)>, warm: Vec3, self_contact: bool) -> Block {
+        let _p = crate::prof::on(7);
         let mj = artic.solve_rows([&j[0][..], &j[1], &j[2]]);
         let on: [Vec<bool>; 3] = std::array::from_fn(|a| if self_contact { vec![] } else { j[a].chunks(6).map(|x| x.iter().any(|&v| v != 0.0)).collect() });
         let ans: [Vec<V6>; 3] = std::array::from_fn(|b| on[0].iter().enumerate().map(|(c, _)| if on[0][c] || on[1][c] || on[2][c] {
@@ -716,6 +718,7 @@ fn ldl_inverse(k: DMat3) -> DMat3 {
 }
 
 fn impulses(rows: &mut [Row], blocks: &mut [Block], qd: &mut [f64]) {
+        let _p = crate::prof::on(8);
     let apply = |row: &Row, d: f64, qd: &mut [f64]| {
         for (q, m) in qd.iter_mut().zip(&row.mj) {
             *q += m * d;
@@ -1352,6 +1355,7 @@ impl Ragdoll {
     }
 
     fn muscles(&self, artic: &Artic, joints: &[Option<Joint>], drive: &Drive, h: f32, lt: &mut [V6], out: &mut [Vec3]) {
+        let _p = crate::prof::on(10);
         let b = &self.bodies;
         for (i, m) in drive.muscles.iter().enumerate().filter(|&(i, m)| m.stiffness > 0.0 && self.gone >> i & 1 == 0) {
             let parent = joints[i].map(|j| j.parent);
@@ -1411,6 +1415,7 @@ impl Ragdoll {
     }
 
     fn soft_limits(&self, artic: &Artic, joints: &[Option<Joint>], drive: &Drive, lt: &mut [V6], out: &mut [Vec3]) {
+        let _p = crate::prof::on(10);
         let b = &self.bodies;
         for (i, r) in drive.rigid.iter().enumerate().filter(|(_, r)| r.soft.iter().any(|l| l.enabled)) {
             let Some(j) = joints.get(i).copied().flatten() else { continue };
@@ -1441,6 +1446,7 @@ impl Ragdoll {
     }
 
     fn limits(&self, artic: &Artic, joints: &[Option<Joint>], h: f32, lt: &mut [V6]) {
+        let _p = crate::prof::on(10);
         let b = &self.bodies;
         for (k, j) in joints.iter().enumerate() {
             let Some(j) = *j else { continue };
@@ -1532,6 +1538,7 @@ impl Ragdoll {
     }
 
     fn limit_rows(&mut self, artic: &Artic, joints: &[Option<Joint>], h: f32, qd0: &[f64]) -> (Vec<Row>, Vec<Row>) {
+        let _p = crate::prof::on(10);
         self.prep_twist = vec![None; joints.len()];
         let mut touched: Vec<bool> = self.held.iter().map(|h| !h.is_empty()).collect();
         touched.resize(joints.len(), false);
@@ -1600,6 +1607,7 @@ impl Ragdoll {
     #[allow(clippy::too_many_arguments)]
     fn contacts(&mut self, build: &Build, world: &Collision, artic: &Artic, h: f32, pose: &[Option<(Vec3, Quat)>], obstacles: &[Obstacle],
                 others: &[Capsule], free: &[f64]) -> (Vec<Row>, Vec<Block>, Vec<Block>) {
+        let _p = crate::prof::on(9);
         let (mut rows, mut blocks, mut push_blocks) = (vec![], vec![], vec![]);
         let fv = |j: &[f64]| j.iter().zip(free).map(|(a, b)| a * b).sum::<f64>();
         let (o, turns) = (self.o, self.turns());
@@ -1943,6 +1951,7 @@ impl Ragdoll {
 
     fn pair_manifold(held: &mut Vec<Held>, (a, fa, sa): (&PartDef, (Vec3, Mat3), (Vec3, Mat3)), (c, fc, sc): (&PartDef, (Vec3, Mat3), (Vec3, Mat3)),
                      [(ca, ha), (cc, hc)]: [(Vec3, Vec3); 2]) {
+        let _p = crate::prof::on(15);
         let ((_, qa), (_, qc)) = (fa, fc);
         let meet = boxes_meet(ca, qa, ha, cc, qc, hc);
         if !meet {
@@ -2034,6 +2043,7 @@ impl Ragdoll {
     }
 
     fn velocities(&self, artic: &Artic, lt: &[V6], h: f32, forces: bool) -> Vec<(Vec3, Vec3)> {
+        let _p = crate::prof::on(11);
         let root = self.order[0];
         let xr = self.bodies[root].x;
         let x: Vec<Vec3> = self.bodies.iter().map(|b| b.x - xr).collect();
@@ -2285,6 +2295,7 @@ impl Ragdoll {
     }
 
     fn begin(&mut self, build: &Build, world: &Collision, dt: f32, drive: &Drive, obstacles: &[Obstacle], others: &[Capsule]) -> Option<Stage> {
+        let _p = crate::prof::on(12);
         self.snapped.clear();
         self.rigid = None;
         self.contact_off |= self.gone;
@@ -2392,6 +2403,7 @@ impl Ragdoll {
     }
 
     fn middle(&mut self, st: &mut Stage) -> bool {
+        let _p = crate::prof::on(13);
         let mass = self.mass();
         self.ob_hits.clear();
         for b in &st.blocks {
@@ -2446,6 +2458,7 @@ impl Ragdoll {
     }
 
     fn end(&mut self, build: &Build, world: &Collision, obstacles: &[Obstacle], mut st: Stage, qp: &[f64], lift: f32) {
+        let _p = crate::prof::on(13);
         for (p, b) in st.push_blocks.iter().zip(&st.blocks) {
             match b.held {
                 Some(r) => self.rec_mut(r).pimp = p.lambda.as_vec3(),

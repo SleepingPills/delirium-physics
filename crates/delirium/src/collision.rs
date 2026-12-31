@@ -427,6 +427,7 @@ impl Collision {
 
     pub fn tris_in_part(&self, lo: Vec3, hi: Vec3, a: &crate::bvh::Frame, a_last: &crate::bvh::Frame, bmin: Vec3, bmax: Vec3)
         -> Vec<Tuple> {
+        let _p = crate::prof::on(4);
         let mut ids = self.grid_near(lo, hi, 0.0, |c, i| !c.listed[i as usize]);
         let mut listed = vec![];
         for (s, c) in self.chunks.iter().enumerate() {
@@ -487,6 +488,7 @@ impl Collision {
     }
 
     pub fn segment(&self, from: Vec3, to: Vec3) -> Option<(Vec3, Vec3)> {
+        let _p = crate::prof::on(3);
         let (lo, hi) = (from.min(to), from.max(to));
         let mut best: Option<(f32, Vec3)> = None;
         let mut check_entry = |slot: u32, id: u32| {
@@ -537,6 +539,7 @@ impl Collision {
     }
 
     fn hit(&self, from: Vec3, dir: Vec3, len: f32, ground: bool) -> Option<(f32, Vec3, (u32, u32))> {
+        let _p = crate::prof::on(3);
         let to = from + dir * len;
         let (lo, hi) = (from.min(to), from.max(to));
         let mut best: Option<(f32, Vec3, (u32, u32))> = None;
