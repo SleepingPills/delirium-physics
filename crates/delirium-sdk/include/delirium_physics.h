@@ -57,6 +57,24 @@ NM_API int32_t nm_world_set_box_spins(NmWorld* w, const float* spins, int32_t co
 /* Sets solid static box walls (`count` x 10 floats: centre xyz, quat xyzw, half-extents xyz). Blocks fast bodies from either side without counting as moving obstacles or car hits. `count` 0 clears. */
 NM_API int32_t nm_world_set_walls(NmWorld* w, const float* walls, int32_t count);
 NM_API int32_t nm_set_surface(int32_t material, float friction, float elasticity);
+/* A whole map as one shared, read-only object, from a RealMotion level bake at a multiple of 16 (at least 4). The bake is used
+   where it lies: it may not move, change or go before the handle and every world that shows the level are gone. `origin`: the
+   bake's point that becomes zero. `layers`: mask of the game's layers to take. `opening`: also doors. NULL on error. May run on
+   any thread. */
+typedef struct NmLevel NmLevel;
+NM_API NmLevel* nm_level_create(const uint8_t* data, int64_t len, const float* origin, uint32_t layers, int32_t opening);
+/* Worlds keep the level alive: handle and worlds may go in any order. */
+NM_API void nm_level_destroy(NmLevel* l);
+/* `out`: up to `count` of bytes held next to the bake, triangles, edges looked up when asked for, colliders where all are. */
+NM_API int32_t nm_level_info(const NmLevel* l, int64_t* out, int32_t count);
+/* Shows a level in a world (NULL: none). `above`: NaN for everything, else only obstacles that reach above this height. */
+NM_API int32_t nm_world_set_level(NmWorld* w, const NmLevel* l, float above);
+/* One movable floor per world; `half` 0 removes it. */
+NM_API int32_t nm_world_set_floor(NmWorld* w, float x, float y, float z, float half);
+/* The triangles whose bounds meet a box: nine floats each, up to `max`. Returns how many there are, which can be more. */
+NM_API int32_t nm_world_get_triangles(const NmWorld* w, const float* lo, const float* hi, float* out, int32_t max);
+/* Only with the feature "probe", for tests: a hash of what is found in a box (`kind` 0) or on a line from a to b (1 segment, 2 ray, 3 ground). */
+NM_API uint64_t nm_world_probe(const NmWorld* w, int32_t kind, const float* a, const float* b, int32_t* count);
 NM_API int32_t nm_world_triangle_count(const NmWorld* w);
 NM_API int32_t nm_world_raycast(const NmWorld* w, const float* from, const float* dir, float len, float* dist, float* normal);
 NM_API NmBuild* nm_build_from_text(const char* t);

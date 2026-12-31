@@ -12,6 +12,9 @@ const RADIUS: f32 = 0.35;
 const STEP: f32 = 0.45;
 const GRAVITY: f32 = 9.8;
 
+/// Triangle, material, its normal and those of its edges, which edges have a neighbour, slot, polygon.
+pub type Tuple = ([Vec3; 3], u8, [Vec3; 4], u8, u32, Poly);
+
 #[derive(Default)]
 #[cfg_attr(feature = "bevy", derive(bevy_ecs::prelude::Resource))]
 pub struct Collision {
@@ -21,6 +24,8 @@ pub struct Collision {
     cells: HashMap<(i32, i32, i32), Vec<(u32, u32)>>,
     large: Vec<(u32, u32)>,
     count: usize,
+    /// Fixed geometry that is not kept in the cells.
+    pub view: crate::level::View,
     #[cfg(feature = "portal")]
     pub holes: Vec<Hole>,
 }
@@ -167,7 +172,7 @@ fn quant_v(v: Vec3) -> [i32; 3] {
     [(v.x * 1000.0).round() as i32, (v.y * 1000.0).round() as i32, (v.z * 1000.0).round() as i32]
 }
 
-fn edge_key(a: Vec3, b: Vec3) -> ([i32; 3], [i32; 3]) {
+pub(crate) fn edge_key(a: Vec3, b: Vec3) -> ([i32; 3], [i32; 3]) {
     let (qa, qb) = (quant_v(a), quant_v(b));
     if qa <= qb { (qa, qb) } else { (qb, qa) }
 }
@@ -221,7 +226,23 @@ fn cell(v: f32) -> i32 {
     (v / CELL).floor() as i32
 }
 
+/// The first cell a search from `from` on meets the box in, unless the box fills so many that it is listed as large.
+pub(crate) fn small_cells(lo: Vec3, hi: Vec3, from: Vec3) -> Option<(i32, i32, i32)> {
+    let span = |a: f32, b: f32| (cell(b) as i64 - cell(a) as i64 + 1) as u128;
+    let first = |a: f32, b: f32| cell(a).max(cell(b));
+    (span(lo.x, hi.x) * span(lo.y, hi.y) * span(lo.z, hi.z) <= MAX_TRI_CELLS as u128).then(|| (first(lo.x, from.x), first(lo.y, from.y), first(lo.z, from.z)))
+}
+
 impl Collision {
+    fn chunk(&self, slot: u32) -> Option<&Chunk> {
+        self.chunks.get(slot as usize)?.as_ref()
+    }
+
+    /// None when no cell holds anything: a world that only shows a level has nothing to look up.
+    fn columns(&self, lo: f32, hi: f32) -> std::ops::RangeInclusive<i32> {
+        if self.cells.is_empty() { 1..=0 } else { cell(lo)..=cell(hi) }
+    }
+
     pub fn add(&mut self, positions: &[[f32; 3]], triangles: &[[u32; 3]], materials: &[u8]) {
         self.add_chunk_flagged(FIXED, positions, triangles, materials, &[]);
     }
@@ -359,22 +380,24 @@ impl Collision {
     }
 
     pub fn len(&self) -> usize {
-        self.count
+        self.count + self.view.len()
     }
 
     pub fn triangles(&self) -> Vec<[Vec3; 3]> {
         self.chunks.iter().flatten().flat_map(|c| c.triangles.iter().copied()).collect()
     }
 
-    pub fn tris_near(&self, lo: Vec3, hi: Vec3) -> Vec<([Vec3; 3], u8, [Vec3; 4], u8, u32, Poly)> {
-        self.tuples(self.grid_near(lo, hi, NEAR_SLACK, |_, _| true))
+    pub fn tris_near(&self, lo: Vec3, hi: Vec3) -> Vec<Tuple> {
+        let mut all = self.tuples(self.grid_near(lo, hi, NEAR_SLACK, |_, _| true));
+        self.view.collect(lo - Vec3::splat(NEAR_SLACK), hi + Vec3::splat(NEAR_SLACK), &mut all);
+        all
     }
 
     fn grid_near(&self, lo: Vec3, hi: Vec3, slack: f32, keep: impl Fn(&Chunk, u32) -> bool) -> Vec<(u32, u32)> {
         let chunk = |(s, _): (u32, u32)| self.chunks[s as usize].as_ref().unwrap();
         let (blo, bhi) = (lo - Vec3::splat(slack), hi + Vec3::splat(slack));
         let mut ids: Vec<(u32, u32)> = Vec::new();
-        for x in cell(blo.x)..=cell(bhi.x) {
+        for x in self.columns(blo.x, bhi.x) {
             for y in cell(blo.y)..=cell(bhi.y) {
                 for z in cell(blo.z)..=cell(bhi.z) {
                     if let Some(list) = self.cells.get(&(x, y, z)) {
@@ -403,7 +426,7 @@ impl Collision {
     }
 
     pub fn tris_in_part(&self, lo: Vec3, hi: Vec3, a: &crate::bvh::Frame, a_last: &crate::bvh::Frame, bmin: Vec3, bmax: Vec3)
-        -> Vec<([Vec3; 3], u8, [Vec3; 4], u8, u32, Poly)> {
+        -> Vec<Tuple> {
         let mut ids = self.grid_near(lo, hi, 0.0, |c, i| !c.listed[i as usize]);
         let mut listed = vec![];
         for (s, c) in self.chunks.iter().enumerate() {
@@ -424,10 +447,12 @@ impl Collision {
         listed.dedup();
         ids.extend(listed);
         ids.sort_by_key(|&(s, i)| (s, self.chunks[s as usize].as_ref().unwrap().order[i as usize]));
-        self.tuples(ids)
+        let mut all = self.tuples(ids);
+        self.view.collect(lo, hi, &mut all);
+        all
     }
 
-    fn tuples(&self, ids: Vec<(u32, u32)>) -> Vec<([Vec3; 3], u8, [Vec3; 4], u8, u32, Poly)> {
+    fn tuples(&self, ids: Vec<(u32, u32)>) -> Vec<Tuple> {
         let chunk = |(s, _): (u32, u32)| self.chunks[s as usize].as_ref().unwrap();
         let tri = |e: (u32, u32)| chunk(e).triangles[e.1 as usize];
         let face = |e: (u32, u32)| chunk(e).faces.get(e.1 as usize).and_then(|f| f.as_ref());
@@ -486,7 +511,7 @@ impl Collision {
                 }
             }
         };
-        for x in cell(lo.x)..=cell(hi.x) {
+        for x in self.columns(lo.x, hi.x) {
             for y in cell(lo.y)..=cell(hi.y) {
                 for z in cell(lo.z)..=cell(hi.z) {
                     if let Some(list) = self.cells.get(&(x, y, z)) {
@@ -500,7 +525,7 @@ impl Collision {
         for &(slot, id) in &self.large {
             check_entry(slot, id);
         }
-        best.map(|(f, n)| (from + (to - from) * f, n))
+        self.view.segment(from, to, best).map(|(f, n)| (from + (to - from) * f, n))
     }
 
     pub fn cast(&self, from: Vec3, dir: Vec3, len: f32) -> Option<(f32, Vec3)> {
@@ -508,7 +533,7 @@ impl Collision {
     }
 
     pub fn contact(&self, from: Vec3, dir: Vec3, len: f32) -> Option<(f32, Vec3, u8)> {
-        self.hit(from, dir, len, false).map(|(t, n, (slot, id))| (t, n, self.chunks[slot as usize].as_ref().map_or(0, |c| c.materials[id as usize])))
+        self.hit(from, dir, len, false).map(|(t, n, (slot, id))| (t, n, self.chunk(slot).map_or(0, |c| c.materials[id as usize])))
     }
 
     fn hit(&self, from: Vec3, dir: Vec3, len: f32, ground: bool) -> Option<(f32, Vec3, (u32, u32))> {
@@ -532,7 +557,7 @@ impl Collision {
                 best = Some((t, n, (slot, id)));
             }
         };
-        for x in cell(lo.x)..=cell(hi.x) {
+        for x in self.columns(lo.x, hi.x) {
             for y in cell(lo.y)..=cell(hi.y) {
                 for z in cell(lo.z)..=cell(hi.z) {
                     if let Some(list) = self.cells.get(&(x, y, z)) {
@@ -546,7 +571,7 @@ impl Collision {
         for &(slot, id) in &self.large {
             check_entry(slot, id);
         }
-        best
+        self.view.hit(from, dir, len, ground, best.map(|b| b.0)).or(best)
     }
 
     pub fn near(&self, lo: Vec3, hi: Vec3) -> Near {
@@ -559,7 +584,7 @@ impl Collision {
                 tris.push(chunk.triangles[idx]);
             }
         };
-        for x in cell(lo.x)..=cell(hi.x) {
+        for x in self.columns(lo.x, hi.x) {
             for y in cell(lo.y)..=cell(hi.y) {
                 for z in cell(lo.z)..=cell(hi.z) {
                     if let Some(list) = self.cells.get(&(x, y, z)) {
@@ -573,6 +598,7 @@ impl Collision {
         for &(slot, id) in &self.large {
             check_entry(slot, id);
         }
+        self.view.each(lo, hi, |_, _, t| tris.push(t));
         Near { tris }
     }
 
@@ -581,13 +607,13 @@ impl Collision {
     }
 
     pub fn ground_material(&self, from: Vec3, len: f32) -> Option<(f32, u8)> {
-        self.hit(from, Vec3::NEG_Z, len, true).map(|(t, _, (slot, id))| (from.z - t, self.chunks[slot as usize].as_ref().map_or(0, |c| c.materials[id as usize])))
+        self.hit(from, Vec3::NEG_Z, len, true).map(|(t, _, (slot, id))| (from.z - t, self.chunk(slot).map_or(0, |c| c.materials[id as usize])))
     }
 
     pub fn ground_hit(&self, from: Vec3, len: f32) -> Option<(f32, u8, u64)> {
         let (t, _, (slot, id)) = self.hit(from, Vec3::NEG_Z, len, true)?;
         let key = self.keys.iter().find(|(_, s)| **s == slot).map(|(&k, _)| k)?;
-        Some((from.z - t, self.chunks[slot as usize].as_ref().map_or(0, |c| c.materials[id as usize]), key))
+        Some((from.z - t, self.chunk(slot).map_or(0, |c| c.materials[id as usize]), key))
     }
 
     #[cfg(feature = "portal")]
@@ -601,11 +627,11 @@ impl Collision {
     }
 
     pub fn ground_stairs(&self, from: Vec3, len: f32) -> Option<(f32, bool)> {
-        self.hit(from, Vec3::NEG_Z, len, true).map(|(t, _, (slot, id))| (from.z - t, self.chunks[slot as usize].as_ref().is_some_and(|c| c.flags[id as usize] & 1 != 0)))
+        self.hit(from, Vec3::NEG_Z, len, true).map(|(t, _, (slot, id))| (from.z - t, self.chunk(slot).is_some_and(|c| c.flags[id as usize] & 1 != 0)))
     }
 }
 
-fn segment_triangle([a, b, c]: [Vec3; 3], n: Vec3, s: Vec3, e: Vec3) -> Result<f32, u8> {
+pub(crate) fn segment_triangle([a, b, c]: [Vec3; 3], n: Vec3, s: Vec3, e: Vec3) -> Result<f32, u8> {
     let (d, sa, ba, ca) = (e - s, s - a, b - a, c - a);
     let (ns, ne) = (n.dot(sa), n.dot(e - a));
     let w = d.cross(ca);
@@ -623,7 +649,7 @@ fn segment_triangle([a, b, c]: [Vec3; 3], n: Vec3, s: Vec3, e: Vec3) -> Result<f
     }
 }
 
-fn ray_triangle([a, b, c]: [Vec3; 3], from: Vec3, dir: Vec3, len: f32, best: Option<f32>) -> Option<(f32, Vec3)> {
+pub(crate) fn ray_triangle([a, b, c]: [Vec3; 3], from: Vec3, dir: Vec3, len: f32, best: Option<f32>) -> Option<(f32, Vec3)> {
     let (e1, e2) = (b - a, c - a);
     let p = dir.cross(e2);
     let det = e1.dot(p);
@@ -647,6 +673,10 @@ pub struct Near {
 }
 
 impl Near {
+    pub fn triangles(&self) -> &[[Vec3; 3]] {
+        &self.tris
+    }
+
     pub fn cast(&self, from: Vec3, dir: Vec3, len: f32) -> Option<(f32, Vec3)> {
         let mut best: Option<(f32, Vec3)> = None;
         for &t in &self.tris {

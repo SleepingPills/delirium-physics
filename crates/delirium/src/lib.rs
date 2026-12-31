@@ -52,6 +52,7 @@ pub mod explosion;
 pub mod falldown;
 pub mod highfall;
 pub mod jumproll;
+pub mod level;
 pub mod onfire;
 pub mod taskctor;
 pub mod gjk;

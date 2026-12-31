@@ -1,7 +1,10 @@
 #![allow(clippy::missing_safety_doc)]
 
+#[cfg(all(windows, feature = "step-memory"))]
+mod alloc;
 pub mod character;
 pub mod helper;
+pub mod level;
 
 use delirium_data::taskparams::TaskParams;
 use delirium::collision::Collision;
@@ -181,7 +184,8 @@ pub unsafe extern "C" fn nm_world_add_mesh(w: *mut NmWorld, positions: *const f3
         return fail(NM_E_ARG, "nm_world_add_mesh: index past the vertices");
     }
     let m = if materials.is_null() { vec![0; t.len()] } else { unsafe { std::slice::from_raw_parts(materials, t.len()) }.to_vec() };
-    w.col.add(p, t, &m);
+    let (p, t, m) = level::split(p, t, m);
+    w.col.add(&p, &t, &m);
     0
 }
 
@@ -203,7 +207,8 @@ pub unsafe extern "C" fn nm_world_set_mesh(w: *mut NmWorld, id: u64, positions: 
         return fail(NM_E_ARG, "nm_world_set_mesh: index past the vertices");
     }
     let m = if materials.is_null() { vec![0; t.len()] } else { unsafe { std::slice::from_raw_parts(materials, t.len()) }.to_vec() };
-    w.col.add_chunk(id, p, t, &m);
+    let (p, t, m) = level::split(p, t, m);
+    w.col.add_chunk(id, &p, &t, &m);
     0
 }
 
@@ -532,6 +537,8 @@ pub struct NmAgent {
     rand: Option<delirium_data::rng::Rand>,
     /// what else is in the world besides the static mesh and the boxes: capsules it is pushed by (nm_agent_set_others)
     others: Vec<delirium::ragdoll::Capsule>,
+    #[cfg(all(windows, feature = "step-memory"))]
+    memory: alloc::Stock,
     /// stable for its life: keys its held contacts with other agents in a group (nm_group_step)
     id: usize,
 }
@@ -572,7 +579,12 @@ pub unsafe extern "C" fn nm_agent_create(b: *const NmBuild, pos: *const f32, yaw
     let frames = placed(b, pos, yaw);
     let agent = Agent::new(&b.build, Ragdoll::new(&b.build, &frames, Vec3::ZERO), Quat::from_rotation_z(yaw), seed);
     let n = frames.len();
-    Box::into_raw(Box::new(NmAgent { agent, build: b.build.clone(), mode: NM_MODE_LEAD, set: vec![false; n], pending: None, helper: None, rand: None,
+    #[cfg(all(windows, feature = "step-memory"))]
+    alloc::prepare();
+    Box::into_raw(Box::new(NmAgent {
+        #[cfg(all(windows, feature = "step-memory"))]
+        memory: Default::default(),
+        agent, build: b.build.clone(), mode: NM_MODE_LEAD, set: vec![false; n], pending: None, helper: None, rand: None,
         others: vec![], id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }))
 }
 
@@ -610,6 +622,9 @@ pub unsafe extern "C" fn nm_agent_step(a: *mut NmAgent, w: *const NmWorld, dt: f
     if a.mode == NM_MODE_FOLLOW && !a.set.iter().all(|&s| s) {
         return fail(NM_E_FOLLOW, "FOLLOW: set every part's state (nm_agent_set_part_state[s]) before each step");
     }
+    // SAFETY: the agent outlives this call and steps on one thread at a time
+    #[cfg(all(windows, feature = "step-memory"))]
+    let _memory = unsafe { alloc::Use::of(&mut a.memory) };
     if a.mode == NM_MODE_BODY {
         // a new agent's ragdoll starts "fresh" (no ground contacts) until its agent steps it once; nothing else clears it here
         a.agent.doll.fresh = false;

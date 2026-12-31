@@ -9,6 +9,12 @@ publish.workspace = true
 name = "delirium_physics"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The library's own allocator, for the DLL: a step keeps its memory (see alloc.rs). Not for programs with an allocator.
+step-memory = []
+# nm_world_probe, for tests
+probe = []
+
 [dependencies]
 delirium = { path = "../delirium" }
 delirium-data = { path = "../delirium-data" }
