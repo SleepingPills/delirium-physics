@@ -4,7 +4,8 @@ This branch (`realmotion`) is [Delirium Physics](https://github.com/YoucefNabil/
 RealMotion mod, starting 2026-12-31 from upstream `skyrim` at e0308d7. Upstream's licence (GPL-3.0-only, see `LICENSE`) applies
 to all of it.
 
-The engine's behaviour is unchanged: wherever no level is shown, it gives the same results as upstream to the bit.
+The engine's behaviour is unchanged: wherever no level is shown and none of the message parameters below is set, it gives the
+same results as upstream to the bit.
 
 ## What is added
 
@@ -16,6 +17,17 @@ The engine's behaviour is unchanged: wherever no level is shown, it gives the sa
   only obstacles above a height together with a level floor of its own, for a doll that is meant to stay on its feet.
 - **C API** (`crates/delirium-sdk/src/level.rs`, declared in `delirium_physics.h`): `nm_level_create`, `nm_level_destroy`,
   `nm_level_info`, `nm_world_set_level`, `nm_world_set_floor`, `nm_world_get_triangles`.
+- **Reaching for the wound with one hand**, for a man who holds a weapon in the other (`crates/delirium/src/nmshot.rs`). Three
+  parameters of the message `shot`, all false unless set, and like all others kept until a later message changes them:
+  - `dontReachWithLeft`, `dontReachWithRight`: that hand stays off the wound. The other one is then free and takes every wound
+    it can get to, on either side of the body: where the bullet went in, or else where it came out. It does not reach for its own
+    arm, behind the back, high on the side under its own arm, or for what is further from the shoulder than 1.3 times the arm's
+    length. With both set no hand reaches.
+  - `reachFirstWoundOnly`: further hits neither start a reach nor move or delay the one for the first hit, and the head does not
+    turn to them. "First" counts from the start of the behaviour.
+
+  When it starts and ends is up to the engine's own `reachForWound`, `timeBeforeReachForWound` and `grabHoldTime`; the last
+  counts from the hit, so it includes the wait.
 - **Feature `step-memory`** (`crates/delirium-sdk/src/alloc.rs`): the library's own allocator, with which a step keeps its
   memory instead of asking the system for it hundreds of times. For the DLL only.
 - **Feature `probe`**: `nm_world_probe`, a hash of what a query finds, for tests that compare two builds.

@@ -61,7 +61,11 @@ pub struct Params {
     pub crouching: bool,
     pub fling: bool,
     pub melee: bool,
+    /// Left, right: the hand stays off the wound. With one of them off, the other hand takes every wound it can get to, see
+    /// `Shot::in_reach`.
     pub no_reach: [bool; 2],
+    /// Only the first hit of this behaviour is reached for. Further ones neither start a reach nor move or delay that one.
+    pub reach_first_wound_only: bool,
     pub stable_hands_and_neck: bool,
     pub use_catch_fall_on_fall: bool,
     pub reach_for_wound: bool,
@@ -78,7 +82,7 @@ impl Default for Params {
             shock_spin_min: 50.0, shock_spin_max: 90.0, shock_spin_lift_force_mult: 0.0, shock_spin_decay_mult: 4.0,
             shock_spin_scale_per_component: 0.5, chicken_arms: false, always_add_shock_spin: false,
             randomize_shock_spin_direction: false, add_shock_spin: false, use_head_look: false, crouching: false, fling: false,
-            melee: false, no_reach: [false; 2], stable_hands_and_neck: false, use_catch_fall_on_fall: false, reach_for_wound: true,
+            melee: false, no_reach: [false; 2], reach_first_wound_only: false, stable_hands_and_neck: false, use_catch_fall_on_fall: false, reach_for_wound: true,
         }
     }
 }
@@ -200,6 +204,8 @@ pub struct Shot {
     f278: [bool; 2],
     flags: u8,
     grab_front: bool,
+    had_hit: bool,
+    free_wound: Option<(usize, Vec3, Vec3)>,
     sub: [bool; 15],
 }
 
@@ -312,7 +318,7 @@ impl Shot {
             reach_normal: [Vec3::ZERO; 2], chicken_t: 0.0, react_t: 0.0, react_elbow: 0.0, react_phase: 0.0,
             reach: [Reach::default(); 2], cur_reach: 0, cur_arm: 0, m228: 0.0, m248: 0.0, m24c: 0.0, m250: 0.0, m254: 0.0,
             f258: 0.0, f25c: 0.0, f260: 0.0, f264: 0.0, f268: 0.0, f26c: 0, f270: 0.0, f274: 0.0, f278: [false; 2],
-            flags: 0x80, grab_front: false, sub: [false; 15],
+            flags: 0x80, grab_front: false, had_hit: false, free_wound: None, sub: [false; 15],
         };
         for j in 0..c.ch.eff.len() {
             let jd = c.ch.joints[j].clone();
@@ -540,6 +546,7 @@ impl Shot {
         self.since_hit = 0.0;
         self.behind = -sdot(self.p.bullet_vel, c.m.c, b"yzx");
         let (mut at, mut normal) = (self.p.hit_point, self.p.normal);
+        self.free_wound = self.find_free_wound(c);
         if self.behind >= 0.0 {
             let far = at + self.p.bullet_vel.normalize_or_zero() * 0.4;
             if let Some((k, x, n)) = c.b.doll.probe(c.b.build, far, at) {
@@ -557,7 +564,9 @@ impl Shot {
     fn hit_tick(&mut self, c: &mut Ctx, _dt: f32) {
         let p = self.p;
         let part = p.body_part;
-        self.grab_front = p.reach_for_wound && self.behind < 0.0 && part != SP[6] && part != SP[5];
+        let passed_over = p.reach_first_wound_only && self.had_hit;
+        self.had_hit = true;
+        self.grab_front = p.reach_for_wound && self.behind < 0.0 && part != SP[6] && part != SP[5] && !passed_over;
         let (ll, rl, la, ra) = (limb(2), limb(3), limb(0), limb(1));
         if ll.p[1..].contains(&part) {
             self.flags |= 4;
@@ -566,6 +575,7 @@ impl Shot {
             self.flags |= 2;
         }
         c.out.dbm_steps = Some(p.max_steps + 1);
+        let hurt = self.flags;
         let lhit = la.p.contains(&part);
         let rhit = ra.p.contains(&part);
         let thigh = (part == ll.p[1] || part == rl.p[1]) && self.reach_part == [None; 2];
@@ -583,22 +593,75 @@ impl Shot {
         if c.ch.busy[1] && !rhit {
             r7 = true;
         }
-        if p.no_reach[0] {
-            r7 = false;
+        let mut left = (rhit || thigh || r7) && self.flags & 0x10 == 0;
+        let mut right = (lhit || thigh || r8) && self.flags & 0x08 == 0;
+        let mut wound = (part, self.hit_local, self.normal_local);
+        if p.no_reach != [false; 2] {
+            (left, right) = (false, false);
+            if let (Some(i), Some(w)) = (self.free_hand(), self.free_wound) {
+                // An arm that only the way out of this bullet led through is as good as before
+                (left, right, wound) = (i == 0 && hurt & 0x10 == 0, i == 1 && hurt & 0x08 == 0, w);
+            }
         }
-        if p.no_reach[1] {
-            r8 = false;
-        }
-        if (rhit || thigh || r7) && self.flags & 0x10 == 0 {
-            self.reach_part[0] = Some(part);
-            (self.reach_pos[0], self.reach_normal[0], self.reach_t[0]) = (self.hit_local, self.normal_local, 0.0);
+        if left && !passed_over {
+            self.reach_part[0] = Some(wound.0);
+            (self.reach_pos[0], self.reach_normal[0], self.reach_t[0]) = (wound.1, wound.2, 0.0);
             self.flags |= 0x40;
         }
-        if (lhit || thigh || r8) && self.flags & 0x08 == 0 {
-            self.reach_part[1] = Some(part);
-            (self.reach_pos[1], self.reach_normal[1], self.reach_t[1]) = (self.hit_local, self.normal_local, -0.1);
+        if right && !passed_over {
+            self.reach_part[1] = Some(wound.0);
+            (self.reach_pos[1], self.reach_normal[1], self.reach_t[1]) = (wound.1, wound.2, -0.1);
             self.flags |= 0x20;
         }
+    }
+
+    /// The one hand that may reach, when the other one is kept off the wound: 0 left, 1 right.
+    fn free_hand(&self) -> Option<usize> {
+        match self.p.no_reach {
+            [false, true] => Some(0),
+            [true, false] => Some(1),
+            _ => None,
+        }
+    }
+
+    /// What the free hand reaches for, in the frame of its part: where the bullet went in if the hand can get there, else where
+    /// it came out, if it can get there. Arms that happen to be in the way do not count, unless it hit one.
+    fn find_free_wound(&self, c: &Ctx) -> Option<(usize, Vec3, Vec3)> {
+        let i = self.free_hand()?;
+        let p = &self.p;
+        let held = |(k, at, n): (usize, Vec3, Vec3)| {
+            let m = c.b.part(k).m;
+            (k, local(&m, at), Vec3::new(m.a.vd(n), m.b.vd(n), m.c.vd(n)))
+        };
+        if Shot::in_reach(c, i, p.body_part, p.hit_point) {
+            return Some(held((p.body_part, p.hit_point, p.normal)));
+        }
+        if self.behind < 0.0 || Shot::under_arm(c, i, p.body_part, p.hit_point) {
+            return None;
+        }
+        let arms = limb(0).p.into_iter().chain(limb(1).p);
+        let skip = if arms.clone().any(|k| k == p.body_part) { 0 } else { arms.fold(0, |m, k| m | 1 << k) };
+        let far = p.hit_point + p.bullet_vel.normalize_or_zero() * 0.4;
+        c.b.doll.probe_but(c.b.build, far, p.hit_point, skip).filter(|&(k, at, _)| Shot::in_reach(c, i, k, at)).map(held)
+    }
+
+    /// Whether a man could put this hand there: not on the arm it belongs to, not behind his back, and not much further from
+    /// the shoulder than the arm is long.
+    fn in_reach(c: &Ctx, i: usize, part: usize, at: Vec3) -> bool {
+        const BEHIND: f32 = 0.04;
+        const STRETCH: f32 = 1.3;
+        let l = limb(i);
+        let (shoulder, elbow) = (c.b.joint_pos(l.e[1]), c.b.joint_pos(l.e[2]));
+        let arm = (elbow - shoulder).length() + (c.b.at(l.p[3]) - elbow).length();
+        !l.p.contains(&part) && !Shot::under_arm(c, i, part, at) && (at - c.b.at(part)).dot(c.m.c) < BEHIND
+            && (at - shoulder).length() < arm * STRETCH
+    }
+
+    /// High on the side of his trunk, where the upper arm covers it and the hand of that arm cannot get to.
+    fn under_arm(c: &Ctx, i: usize, part: usize, at: Vec3) -> bool {
+        const CLOSE: f32 = 0.2;
+        const FRONT: f32 = 0.05;
+        part != SP[6] && (at - c.b.at(part)).dot(c.m.c) > -FRONT && (at - c.b.joint_pos(limb(i).e[1])).length() < CLOSE
     }
 
     fn crouch_tick(&mut self, c: &mut Ctx, _dt: f32) {
@@ -948,7 +1011,9 @@ impl Shot {
 
     fn reach_check(&self, c: &Ctx, i: usize) -> bool {
         let p = &self.p;
-        c.ch.busy != [true; 2] && p.reach_for_wound && self.since_hit > p.time_before_reach_for_wound
+        // Further hits must not put it off. The right hand's clock starts at -0.1.
+        let since = if p.reach_first_wound_only { self.reach_t[i] + [0.0, 0.1][i] } else { self.since_hit };
+        c.ch.busy != [true; 2] && p.reach_for_wound && !p.no_reach[i] && since > p.time_before_reach_for_wound
             && self.flags & [0x40, 0x20][i] != 0 && self.reach_t[i] < p.grab_hold_time && !c.ch.busy[i]
     }
 
@@ -959,7 +1024,7 @@ impl Shot {
     }
 
     fn reach_done(&self, c: &Ctx, i: usize) -> bool {
-        self.flags & [0x40, 0x20][i] != 0 || self.reach_t[i] > self.p.grab_hold_time || c.ch.busy[i] || !self.p.reach_for_wound
+        self.flags & [0x40, 0x20][i] != 0 || self.reach_t[i] > self.p.grab_hold_time || c.ch.busy[i] || !self.p.reach_for_wound || self.p.no_reach[i]
     }
 
     fn reach_exit(&mut self, _c: &mut Ctx) {

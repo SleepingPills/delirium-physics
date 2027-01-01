@@ -51,12 +51,12 @@ fn turn_out(m: &[Vec3; 4], n: Vec3) -> Vec3 {
     Vec3::new(c(0), c(1), c(2))
 }
 
-pub fn probe_parts(inst: &[Vec3; 4], parts: &[ProbePart], a: Vec3, b: Vec3) -> Option<ProbeHit> {
+pub fn probe_parts(inst: &[Vec3; 4], parts: &[ProbePart], a: Vec3, b: Vec3, skip: u32) -> Option<ProbeHit> {
     let (mut sa, mut sb) = (into(inst, a), into(inst, b));
     let mut best: Option<ProbeHit> = None;
     for (k, p) in parts.iter().enumerate() {
         (sa, sb) = (into(&p.m, sa), into(&p.m, sb));
-        if let Some(h) = primitive(p, sa, sb).filter(|h| h.depth > 0.0 && best.is_none_or(|b| h.depth > b.depth)) {
+        if let Some(h) = primitive(p, sa, sb).filter(|h| skip >> k & 1 == 0 && h.depth > 0.0 && best.is_none_or(|b| h.depth > b.depth)) {
             best = Some(ProbeHit { k, at: out_of(&p.m, h.at), n: turn_out(&p.m, h.n), ..h });
         }
         (sa, sb) = (out_of(&p.m, sa), out_of(&p.m, sb));

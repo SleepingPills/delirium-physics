@@ -1256,6 +1256,11 @@ impl Ragdoll {
     }
 
     pub fn probe(&self, build: &Build, a: Vec3, b: Vec3) -> Option<(usize, Vec3, Vec3)> {
+        self.probe_but(build, a, b, 0)
+    }
+
+    /// Goes through the parts whose bits are set.
+    pub fn probe_but(&self, build: &Build, a: Vec3, b: Vec3, skip: u32) -> Option<(usize, Vec3, Vec3)> {
         use crate::ragstart::{ProbePart, ProbeShape};
         let r = self.inst();
         let inst = [r[0], r[1], r[2], self.bodies[self.order[0]].x - self.bound_off + self.o];
@@ -1264,7 +1269,7 @@ impl Ragdoll {
             cen: Vec3::ZERO,
             shape: p.boxed.map_or(ProbeShape::Capsule { len: 2.0 * p.half, radius: p.radius }, |e| ProbeShape::Box(2.0 * e)),
         }).collect();
-        crate::ragstart::probe_parts(&inst, &parts, a, b).map(|h| (h.k, h.at, h.n))
+        crate::ragstart::probe_parts(&inst, &parts, a, b, skip).map(|h| (h.k, h.at, h.n))
     }
 
     pub fn push(&mut self, build: &Build, at: Vec3, impulse: Vec3) {

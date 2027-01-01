@@ -388,6 +388,9 @@ pub static MESSAGES: [Message; 30] = [
         Param { name: "alwaysAddShockSpin", kind: Kind::Bool, used: true, doc: "" },
         Param { name: "flingWidth", kind: Kind::Float, used: true, doc: "+0x64 flingWidth: fling's clavicle lift." },
         Param { name: "headLook", kind: Kind::Vec3, used: true, doc: "+16 headLook: the point useHeadLook looks at." },
+        Param { name: "dontReachWithLeft", kind: Kind::Bool, used: true, doc: "RealMotion: the left hand stays off the wound; the right one takes every wound it can get to (false)" },
+        Param { name: "dontReachWithRight", kind: Kind::Bool, used: true, doc: "RealMotion: the right hand stays off the wound; the left one takes every wound it can get to (false)" },
+        Param { name: "reachFirstWoundOnly", kind: Kind::Bool, used: true, doc: "RealMotion: further hits neither start a reach nor move or delay the one for the first hit (false)" },
     ] },
     Message { name: "shotRelax", params: &[
         Param { name: "relaxPeriod", kind: Kind::Float, used: true, doc: "" },
@@ -1003,6 +1006,9 @@ fn set(st: &mut State, msg: &str, name: &str, v: &Value) -> Result<(), Error> {
         ("shot", "alwaysAddShockSpin") => { let p = &mut st.shot; p.always_add_shock_spin = v.b()?; }
         ("shot", "flingWidth") => { let p = &mut st.shot; p.fling_width = v.f()?; }
         ("shot", "headLook") => { let p = &mut st.shot; p.head_look = v.v()?; }
+        ("shot", "dontReachWithLeft") => { let p = &mut st.shot; p.no_reach[0] = v.b()?; }
+        ("shot", "dontReachWithRight") => { let p = &mut st.shot; p.no_reach[1] = v.b()?; }
+        ("shot", "reachFirstWoundOnly") => { let p = &mut st.shot; p.reach_first_wound_only = v.b()?; }
         ("shotRelax", "relaxPeriod") => { let p = &mut st.shot_relax; p.relax_period = v.f()?; }
         ("stayUpright", "stiffness") => { let p = &mut st.stay_upright; p.stiffness = v.f()?; }
         ("stayUpright", "dampingScale") => { let p = &mut st.stay_upright; p.damping_scale = v.f()?; }
@@ -1282,6 +1288,9 @@ pub fn get(st: &State, msg: &str, name: &str) -> Option<Value> {
         ("shot", "alwaysAddShockSpin") => { let p = &st.shot; Value::Bool(p.always_add_shock_spin) }
         ("shot", "flingWidth") => { let p = &st.shot; Value::Float(p.fling_width) }
         ("shot", "headLook") => { let p = &st.shot; Value::Vec3(p.head_look) }
+        ("shot", "dontReachWithLeft") => { let p = &st.shot; Value::Bool(p.no_reach[0]) }
+        ("shot", "dontReachWithRight") => { let p = &st.shot; Value::Bool(p.no_reach[1]) }
+        ("shot", "reachFirstWoundOnly") => { let p = &st.shot; Value::Bool(p.reach_first_wound_only) }
         ("shotRelax", "relaxPeriod") => { let p = &st.shot_relax; Value::Float(p.relax_period) }
         ("stayUpright", "stiffness") => { let p = &st.stay_upright; Value::Float(p.stiffness) }
         ("stayUpright", "dampingScale") => { let p = &st.stay_upright; Value::Float(p.damping_scale) }
